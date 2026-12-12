@@ -268,32 +268,41 @@ function startAuto() {
       const pid = c.player?.id || (await c.me()).player?.id;
       const st = await c.playerStats(pid).catch(() => ({}));
       const avg = Number.isFinite(Number(st.avg)) ? Number(st.avg) : averageLevelFloor(st.skillXp || {});
-      if (avg >= FREE_AVG_CAP && !auto) {
-        await tg.send(`🎓 <b>FREE CAP</b> — avg lvl kamu <b>${avg}</b>, batas free ${FREE_AVG_CAP}. AUTO gak dimulai.\n<i>Hold 1.000 $KINS 24 jam buat buka cap.</i>`).catch(() => {});
+      // CAP dinamis: kalau akun udah premium (1000 KINS held 24 jam — valueOut.locked false), gak ada cap.
+      const me = await c.me().catch(() => null);
+      const vo = me && me.valueOut;
+      const capped = vo ? (vo.locked === true) : avg >= FREE_AVG_CAP;
+      if (capped && !auto) {
+        const hrs = vo && Number(vo.eligibleInMs) > 0 ? (vo.eligibleInMs / 3600000).toFixed(1) : '?';
+        await tg.send(`🎓 <b>CAP aktif</b> — avg lvl kamu <b>${avg}</b>, batas sementara ${FREE_AVG_CAP}.\n<i>${vo ? `Hold ${vo.minKins} $KINS masih ${vo.holdHours} jam — buka dalam ±${hrs} jam lagi. AUTO jalan lagi otomatis setelah itu, atau /auto nanti.` : 'Hold 1.000 $KINS 24 jam buat buka cap.'}</i>`).catch(() => {});
         current = null;
       }
     } catch {}
   })();
-  auto = { idx: 0, cur: null, curWhy: '' };
+  auto = { idx: 0, cur: null, curWhy: '', last: null };
   (async () => {
     while (auto) {
-      const name = AUTO_ORDER[auto.idx % AUTO_ORDER.length]; // rock → wood → combat → fish → ulang
+      // urutan ACAK: tiap fase pilih aktivitas acak (gak nyambung sama sebelumnya),
+      // dan tiap FASE KE-3 wajib combat (≈33% bagian combat biar XP senjata jalan)
+      const name = (auto.idx + 1) % 3 === 0
+        ? 'combat'
+        : (() => { let n; do { n = AUTO_ORDER[Math.floor(Math.random() * AUTO_ORDER.length)]; } while (AUTO_ORDER.length > 1 && n === auto.last); return n; })();
+      auto.last = name;
       auto.cur = name;
       const tgt = AUTO_TARGET[name];
       const ctx = makeCtx(name);
       current = { name, ctx, startedAt: Date.now(), auto: true };
-      log(`[auto fase ${auto.idx + 1}] ${name} mulai — target ${tgt.label}`);
-      // patrol: cek target tiap 30 dtk, kalo tercapai → stop fase ini.
-      // MAX SESI 10 MNT (KINTARA_PHASE_MAX_MIN) — tiap fase auto-ganti, gaya manusia gak farming nonstop.
-      // juga timer max fase → biar AUTO gak nyangkut di fase macet
+      log(`[auto fase ${auto.idx + 1}] ${name} mulai — durasi acak 10–20 mnt (target dihilangkan)`);
+      // patrol: cek target tiap 30 dtk (utk label summary saja — stop-nya murni timer durasi).
+      // DURASI FASE ACAK 10–20 MNT — tiap fase beda panjang (kayak orang: nebang 11 mnt, mining 15 mnt, dst).
       const phaseStart = Date.now();
-      const PHASE_MAX_MS = Number(process.env.KINTARA_PHASE_MAX_MIN || 10) * 60000;
+      const PHASE_MAX_MS = name === 'combat' ? 5 * 60000 : (10 + Math.random() * 10) * 60000;
+      log(`[auto] fase ${name} dijadwalkan ${Math.round(PHASE_MAX_MS / 60000)} mnt`);
       let _avgCheckedAt = 0, _avgCache = null;
       const timer = setInterval(() => {
         try {
-          if (tgt.done(ctx.counters)) ctx._stop = true;
           if (Date.now() - phaseStart > PHASE_MAX_MS) {
-            log(`[auto] fase ${name} lewat ${Math.round(PHASE_MAX_MS / 60000)} mnt tanpa target — skip`);
+            log(`[auto] fase ${name} selesai setelah ${Math.round(PHASE_MAX_MS / 60000)} mnt — ganti aksi`);
             ctx._stop = true;
           }
           // FREE MODE CAP: cek avg level tiap 5 mnt (murah — cache). Cap tercapai → stop AUTO permanen.
@@ -306,11 +315,15 @@ function startAuto() {
                 const st = await c.playerStats(pid).catch(() => ({}));
                 const avg = Number.isFinite(Number(st.avg)) ? Number(st.avg) : averageLevelFloor(st.skillXp || {});
                 _avgCache = avg;
-                if (auto && avg >= FREE_AVG_CAP) {
-                  log(`[auto] FREE CAP: avg ${avg} >= ${FREE_AVG_CAP} — AUTO berhenti`);
+                // CAP dinamis: cuma berhenti kalau server bilang masih locked (KINS belum 24 jam).
+                const vo = ((await c.me().catch(() => null)) || {}).valueOut;
+                const capped = vo ? (vo.locked === true) : avg >= FREE_AVG_CAP;
+                if (auto && capped) {
+                  log(`[auto] CAP: avg ${avg} & valueOut.locked=${vo && vo.locked} — AUTO berhenti`);
                   if (current) current.ctx._stop = true;
                   const stoppedAuto = auto; auto = null;
-                  await tg.send(`🎓 <b>FREE CAP tercapai</b> — avg lvl <b>${avg}</b> (batas ${FREE_AVG_CAP}).\nAUTO dihentikan — akun gratis di-capped di sini.\n<i>Kalau nanti pegang 1.000 $KINS, cap terbuka — tinggal /auto lagi.</i>`).catch(() => {});
+                  const hrs = vo && Number(vo.eligibleInMs) > 0 ? (vo.eligibleInMs / 3600000).toFixed(1) : '?';
+                  await tg.send(`🎓 <b>CAP tercapai</b> — avg lvl <b>${avg}</b> (batas sementara ${FREE_AVG_CAP}).\n<i>${vo && vo.locked ? `Hold ${vo.minKins} $KINS masih berjalan — buka dalam ±${hrs} jam. AUTO jalan lagi otomatis setelah itu, atau /auto nanti.` : 'Hold 1.000 $KINS 24 jam buat buka cap.'}</i>`).catch(() => {});
                 }
               } catch {}
             })();
@@ -344,7 +357,7 @@ function startAuto() {
           }
         } catch (e) { log(`[auto] spin skip: ${String(e.message).slice(0, 50)}`); }
         if (auto) {
-          const nextName = AUTO_ORDER[(auto.idx + 1) % AUTO_ORDER.length];
+          const nextName = 'acak (lihat fase berikutnya)';
           const spinRows = [];
           if (extra.includes('SPIN')) { const m = extra.match(/SPIN: (\S+) \+(\S+) (\S+)/); if (m) spinRows.push([`🎡 SPIN`, `${m[1]} +${m[2]} ${m[3]}`]); }
           const claimedM = extra.match(/auto-claim quest: ([\w, ]+)/);
@@ -355,7 +368,6 @@ function startAuto() {
             ...(claimedM ? [['🎁 Quest claim', claimedM[1]]] : []),
           ], [
             ['➡️ Next', activityLabel(nextName)],
-            ['🎯 Target', AUTO_TARGET[nextName].label],
             ...spinRows,
           ], done ? '✅' : '⏹️')).catch(() => {});
         }
@@ -369,18 +381,18 @@ function startAuto() {
         if (auto) auto.idx++;
       }
       if (!auto) break;
-      await sleep(5000 + Math.floor(Math.random() * 15000)); // jeda antar fase — acak 5–20 dtk (mode manusia, gak mekanis)
+      // jeda antar aksi — acak 1–5 mnt (bukan 5–20 dtk), biar gak beruntun
+      const gapSec = 60 + Math.floor(Math.random() * 240);
+      log(`[auto] jeda antar aksi ${Math.round(gapSec / 60)} mnt`);
+      await sleep(gapSec * 1000);
     }
     log('[auto] loop keluar');
   })();
   return panel('AUTO MODE — ON (mode manusia)', [
-    ['Fase 1', '🪓 Wood — 1000'],
-    ['Fase 2', '⛏ Stone/coal — 2000 (yg duluan)'],
-    ['Fase 3', '⚔️ Zombie — 20 kill'],
-    ['Fase 4', '🎣 Cooked fish — 30'],
-    ['Loop', 'ulang dari Fase 1'],
-    ['Cek target', 'tiap 30 dtk'],
-    ['Max sesi', `${process.env.KINTARA_PHASE_MAX_MIN || 10} mnt/fase`],
+    ['Fase', '🪓 Wood → ⛏ Mining → 🎣 Fish (ulang)'],
+    ['Durasi fase', 'acak 10–20 mnt (beda tiap fase)'],
+    ['Jeda antar aksi', 'acak 1–5 mnt'],
+    ['Cek target', '— (target dihilangkan)'],
   ], '🔄');
 }
 
@@ -393,14 +405,14 @@ function fmtAgeMin(min) {
 }
 
 function activityLabel(name) {
-  return { rock: '⛏ Mining', stone: '🪨 Mining stone', coal: '⬛ Mining coal', wood: '🪓 Wood', combat: '⚔️ Combat (zombie)', boss: '⚔️ Combat (dragon)', fish: '🎣 Fishing', cook: '🍳 Cooking', spinner: '🎡 Spinner', tutorial: '📖 Tutorial' }[name] || name;
+  return { rock: '⛏ Mining', sc: '⛏ Stone+Coal (POND)', stonecoal: '⛏ Stone+Coal (POND)', stone: '🪨 Mining stone', coal: '⬛ Mining coal', wood: '🪓 Wood', combat: '⚔️ Combat (zombie)', boss: '⚔️ Combat (dragon)', fish: '🎣 Fishing', cook: '🍳 Cooking', spinner: '🎡 Spinner', tutorial: '📖 Tutorial' }[name] || name;
 }
 
 // ringkasan hasil aktivitas — dipakai pesan "selesai" (manual & auto)
 function fmtSummary(name, res, ct) {
   const r = res || {};
   const c = ct || {};
-  if (name === 'rock') return `+${r.stone || 0} 🪨 +${r.coal || 0} ⬛ +${r.metal || 0} 🔩 • ${c.felled || 0} node`;
+  if (name === 'rock' || name === 'sc' || name === 'stonecoal') return `+${r.stone || 0} 🪨 +${r.coal || 0} ⬛ +${r.metal || 0} 🔩 • ${c.felled || 0} node (tambang)`;
   if (name === 'stone') return `+${r.stone || 0} 🪨 +${r.metal || 0} 🔩 • ${c.felled || 0} node (mode stone)`;
   if (name === 'coal') return `+${r.coal || 0} ⬛ +${r.metal || 0} 🔩 • ${c.felled || 0} node (mode coal)`;
   if (name === 'cook') return `🍳 ${r.cooked || 0} ikan masak${r.err === 'no_fish' ? ' (gak ada ikan mentah)' : ''}`;
@@ -415,7 +427,7 @@ function fmtSummary(name, res, ct) {
 
 function sessionLine(name, ct, mins) {
   const age = fmtAgeMin(mins);
-  if (name === 'rock') return `⛏ felled ${ct.felled || 0} | 🪨 +${ct.stone || 0} | ⬛ +${ct.coal || 0} | 🔩 +${ct.metal || 0} | ⏱ ${age}`;
+  if (name === 'rock' || name === 'sc' || name === 'stonecoal') return `⛏ tambang felled ${ct.felled || 0} | 🪨 +${ct.stone || 0} | ⬛ +${ct.coal || 0} | 🔩 +${ct.metal || 0} | ⏱ ${age}`;
   if (name === 'stone') return `🪨 stone mode | felled ${ct.felled || 0} | 🪨 +${ct.stone || 0} | ⏱ ${age}`;
   if (name === 'coal') return `⬛ coal mode | felled ${ct.felled || 0} | ⬛ +${ct.coal || 0} | ⏱ ${age}`;
   if (name === 'cook') return `🍳 cooked ${ct.cooked || 0} | ⏱ ${age}`;
@@ -755,6 +767,8 @@ function hHelp() {
 const commands = {
   auto: () => startAuto(),
   rock: () => startActivity('rock', (ctx) => loops.runRock(ctx)),
+  sc: () => startActivity('sc', (ctx) => loops.runMine(ctx)), // khusus stone+coal di TAMBANG (region mine, deket Old Miner)
+  stonecoal: () => commands.sc(),
   stone: () => startActivity('stone', (ctx) => loops.runRock(ctx), { mode: 'stone' }),
   coal: () => startActivity('coal', (ctx) => loops.runRock(ctx), { mode: 'coal' }),
   mining: () => startActivity('mining', async (ctx) => {
@@ -888,28 +902,20 @@ const commands = {
   // =======================================
   // menu command native (muncul pas tekan "/" di Telegram)
   const tgMenu = [
-    { command: 'auto', description: '🧠 Smart auto: cycle semua aktivitas' },
-    { command: 'mining', description: '⛏️ Mining nonstop stone+coal' },
+    { command: 'auto', description: '🧠 Smart auto: acak semua aktivitas' },
     { command: 'rock', description: '⛏️ Mining stone+coal (POND)' },
-    { command: 'stone', description: '🪨 Mining khusus stone' },
-    { command: 'coal', description: '⬛ Mining khusus coal' },
-    { command: 'cook', description: '🍳 Masak ikan mentah jadi cooked' },
-    { command: 'cooking', description: '🍳 Masak ikan mentah (alias /cook)' },
     { command: 'wood', description: '🪓 Woodcutting' },
     { command: 'combat', description: '⚔️ Hunt zombie (/combat boss 🐉 = dragon)' },
     { command: 'fish', description: '🎣 Fishing + cooking' },
+    { command: 'cook', description: '🍳 Masak ikan mentah jadi cooked' },
     { command: 'spinner', description: '🎡 Free spin wheel (12h)' },
     { command: 'tutorial', description: '📖 Auto tutorial akun baru' },
     { command: 'status', description: '📊 Bot status & inventory' },
     { command: 'skills', description: '📈 Skill levels, XP, avg level' },
     { command: 'quest', description: '📋 Daily quests (auto-claim)' },
     { command: 'market', description: '🛍️ Marketplace prices' },
-    { command: 'server', description: '🌐 Live server queues' },
-    { command: 'version', description: '🧩 Current game version' },
     { command: 'balance', description: '💰 Gold / $KINS / resources' },
-    { command: 'diag', description: '🔧 Auth, shard, process' },
     { command: 'setkey', description: '🔑 Ganti private key wallet' },
-    { command: 'pk', description: '🔑 Ganti private key wallet (alias /setkey)' },
     { command: 'outfit', description: '🎲 Pasang outfit random | /outfit now' },
     { command: 'stop', description: '⏹️ Stop semua aktivitas' },
     { command: 'help', description: '📖 Command list' },

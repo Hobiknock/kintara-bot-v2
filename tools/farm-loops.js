@@ -208,6 +208,7 @@ async function gotoResourceZone(p, onEvent, maxSec = 90, zone = 'rock') {
 
 // offset tile per-region: world -30.5 | pond -19.5 | wild* -24.5
 function tileOff(region) {
+  if (region === 'mine') return -9.5; // bundle: mineOffX/Z -9.5, peta 20x20 tile
   if (/pond|desert/.test(region || '')) return -19.5;
   if (/^wild/.test(region || '')) return -24.5;
   return -30.5;
@@ -460,7 +461,7 @@ async function runRock(ctx) {
           if (emptyRotas >= POND_WP.length * 2 && felledSinceMove === 0) {
             emptyRotas = 0; sterilityCount++;
             dead.clear(); // blacklist node zona lama gak boleh ikut ke zona baru
-            const target = zone === 'pond' ? 'world' : 'pond';
+            const target = ctx.lockZone ? zone : (zone === 'pond' ? 'world' : 'pond'); // lockZone: tetap di zona ini, jangan pindah
             onEvent(`🧭 zona ${zone} steril (${sterilityCount}x) — pindah ke ${target === 'pond' ? 'POND' : 'zona rock WORLD'}...`);
             let moved = false;
             if (target === 'pond') moved = await gotoPond(p, onEvent);
@@ -489,7 +490,7 @@ async function runRock(ctx) {
                     if (pn) {
                       Object.assign(p, pn);
                       dead.clear(); emptyRotas = 0; skipStreak = 0; felledSinceMove = 0;
-                      if (p.region !== 'pond') { await gotoPond(p, onEvent).catch(()=>{}); }
+                      if (ctx.lockZone ? p.region !== 'world' : p.region !== 'pond') { if (ctx.lockZone) await gotoResourceZone(p, onEvent).catch(()=>{}); else await gotoPond(p, onEvent).catch(()=>{}); }
                     }
                   }
                 }
@@ -509,7 +510,7 @@ async function runRock(ctx) {
                 const pn = await connectPresence(cli, onEvent, 0, best.shard);
                 Object.assign(p, pn);
                 dead.clear(); emptyRotas = 0; skipStreak = 0; felledSinceMove = 0;
-                if (p.region !== 'pond') { await gotoPond(p, onEvent); } // pond dulu (respawn cepat), fallback world
+                if (ctx.lockZone) { await gotoResourceZone(p, onEvent); } else { await gotoPond(p, onEvent); } // lockZone: world; else pond dulu
                 let wn3 = 0; while (!(p.nodes && [...p.nodes.values()].some((n) => n.kind === 'rock')) && wn3 < 15000) { await sleep(650); wn3 += 1000; }
                 if (!(p.nodes && [...p.nodes.values()].some((n) => n.kind === 'rock'))) { // pond kosong di shard baru → world
                   if (await gotoResourceZone(p, onEvent)) zone = 'world';
@@ -555,7 +556,7 @@ async function runRock(ctx) {
           const session = { stone, coal };
           onEvent(`⛏️ balik mining — sesi berlanjut (sudah +${session.stone} stone +${session.coal} coal)`);
           // balik ke zona mining
-          if (!(await gotoPond(p, onEvent))) await gotoResourceZone(p, onEvent);
+          if (ctx.lockZone) await gotoResourceZone(p, onEvent); else if (!(await gotoPond(p, onEvent))) await gotoResourceZone(p, onEvent);
           let wb = 0; while (!(p.nodes && [...p.nodes.values()].some((n) => n.kind === 'rock')) && wb < 15000) { await sleep(650); wb += 1000; }
         }
       }
@@ -751,6 +752,13 @@ async function runWood(ctx) {
               onEvent('🧭 POND steril & shard-hop gagal — fallback ke cluster tree WORLD');
               zone = 'world';
               try { await gotoResourceZone(p, onEvent, 90, 'tree'); } catch {}
+              await waitNodes(12000);
+              continue;
+            }
+            if (zone === 'world' && !stop()) {
+              onEvent('🧭 WORLD steril & shard-hop gagal — fallback ke WHISPERWOOD (eldergrove)');
+              zone = 'whisperwood';
+              try { await gotoZone(); } catch {}
               await waitNodes(12000);
               continue;
             }
@@ -1498,10 +1506,23 @@ async function huntChickens(p, cli, onEvent, want = 5, budgetMs = 120000, stop =
   // equip sword + ke eldergrove: 2-fase — jalan portal world (col31,row61)→ setRegion eldergrove spawn (0.5,-23.5)
   if (p.region !== 'eldergrove') {
     onEvent('🚶 ke Whisperwood (portal timur)...');
+    // FIX: kalau masih di pond, keluar dulu (setRegion world — pola terbukti), JANGAN walkTo koordinat world dari pond
+    if (p.region === 'pond') {
+      try { p.setRegion('world', 30.5, 0.5); } catch {}
+      let w = 0; while (p.region !== 'world' && w < 8000) { await sleep(650); w += 1000; }
+      onEvent(`🌍 keluar pond → world (${p.region})`);
+    }
     const EG_PORTAL = { x: 0.5, z: 30.5 };      // world col 31, row 61
     const EG_SPAWN = { x: 0.5, z: -23.5 };     // eldergrove col 25, row 1
-    try { await p.walkTo(EG_PORTAL.x, EG_PORTAL.z, { maxSec: 45 }); } catch {}
-    if (p.region === 'world' && Math.abs(p.pos.x - EG_PORTAL.x) < 1.2 && Math.abs(p.pos.z - EG_PORTAL.z) < 1.2) {
+    if (p.region !== 'world') { try { p.setRegion('world', 30.5, 0.5); await sleep(1600); } catch {} }
+    try { await p.walkTo(EG_PORTAL.x, EG_PORTAL.z, { maxSec: 60 }); } catch {}
+    await sleep(800);
+    const nearPortal = Math.abs(p.pos.x - EG_PORTAL.x) < 2.5 && Math.abs(p.pos.z - EG_PORTAL.z) < 2.5;
+    if (!nearPortal && p.region === 'world') {
+      onEvent('🧭 gak nyampe portal — teleport ke portal dulu...');
+      try { p.setRegion('world', EG_PORTAL.x, EG_PORTAL.z); await sleep(1400); } catch {}
+    }
+    if (p.region === 'world' && Math.abs(p.pos.x - EG_PORTAL.x) < 2.5 && Math.abs(p.pos.z - EG_PORTAL.z) < 2.5) {
       p.setRegion('eldergrove', EG_SPAWN.x, EG_SPAWN.z); // dari tile portal → server validasi transisi
     } else if (p.region !== 'eldergrove') {
       p.setRegion('eldergrove', EG_SPAWN.x, EG_SPAWN.z); // fallback
@@ -1570,6 +1591,48 @@ async function huntChickens(p, cli, onEvent, want = 5, budgetMs = 120000, stop =
 }
 
 /** Pastikan bait_feather cukup (target default 40). Kalau kurang: farm chicken + exchange. */
+// ── farm Worm Bait (UPDATE server: ayam dihapus, umpan skrg dari gundukan cacing) ──
+// 2 gundukan hardcoded di Whisperwood (dari bundle client): w=(21,27), e=(28,28), offset -24.5.
+// Protocol: berdiri adjacent (chebyshev ≤1 tile) → WS {t:'wdig', id} → server toast "+N Worm Bait".
+async function farmWorms(p, cli, onEvent, want = 20, budgetMs = 180000, stop = null) {
+  const MOUNDS = [
+    { id: 'ww_worms_w', standX: 22 - 24.5, standZ: 27 - 24.5 },
+    { id: 'ww_worms_e', standX: 29 - 24.5, standZ: 28 - 24.5 },
+  ];
+  const t0 = Date.now();
+  let bait = 0;
+  const h = (m) => { const s = typeof m === 'string' ? m : JSON.stringify(m); const g = s.match(/Worm Bait/g); if (g) bait += g.length * 3; };
+  p.on('msg', h);
+  try {
+    // masuk eldergrove (keluar pond dulu kalau perlu — pola gotoPond terbukti)
+    if (p.region !== 'eldergrove') {
+      if (p.region === 'pond') { try { p.setRegion('world', 30.5, 0.5); } catch {} let w = 0; while (p.region !== 'world' && w < 8000) { await sleep(650); w += 1000; } }
+      if (p.region !== 'world') { try { p.setRegion('world', 30.5, 0.5); await sleep(1600); } catch {} }
+      try { await p.walkTo(0.5, 30.5, { maxSec: 60 }); } catch {}
+      await sleep(800);
+      p.setRegion('eldergrove', 0.5, -23.5);
+      for (let i = 0; i < 12 && p.region !== 'eldergrove'; i++) await ssleep(1000);
+      if (p.region !== 'eldergrove') { onEvent('⚠️ gagal masuk Whisperwood buat gali cacing'); return 0; }
+    }
+    onEvent('🪱 gundukan cacing — mulai gali...');
+    let mi = 0, dryStreak = 0;
+    while (bait < want && Date.now() - t0 < budgetMs && !(stop && stop())) {
+      const m = MOUNDS[mi % MOUNDS.length];
+      try { await p.walkTo(m.standX, m.standZ, { maxSec: 20 }); } catch {}
+      await sleep(600);
+      let gotBefore = bait;
+      for (let k = 0; k < 4 && bait < want && Date.now() - t0 < budgetMs; k++) {
+        try { p.presenceWs.send(JSON.stringify({ t: 'wdig', id: m.id })); } catch { break; }
+        await sleep(1300);
+      }
+      dryStreak = bait === gotBefore ? dryStreak + 1 : 0;
+      mi++;
+      if (dryStreak >= 4) { onEvent('🪱 gundukan kering — cooldown, tunggu...'); await sleep(15000); dryStreak = 0; }
+    }
+  } finally { try { p.removeListener('msg', h); } catch {} }
+  return bait;
+}
+
 async function ensureBait(cli, p, onEvent, target = 40, stop = null) {
   const countType = (bp, t) => (bp.invSlots || []).filter((s) => s && s.t === t).reduce((a, s) => a + (s.n || 0), 0) || (bp[t] || 0);
   const bp = (await cli.me().catch(() => ({}))).backpack || {};
@@ -1587,13 +1650,12 @@ async function ensureBait(cli, p, onEvent, target = 40, stop = null) {
   // BATCH BESAR: farm SEMUA kekurangan sekali jalan ke Whisperwood (bukan 12-12).
   // budget 10 mnt — chicken respawn ±30 dtk; total transisi cukup 1x per fase.
   const need = target - bait;
-  onEvent(`🪶 bait kurang (${bait}/${target}) — farm ${need} chicken (batch besar)...`);
-  const got = await huntChickens(p, cli, onEvent, need, 240000, stop ? () => stop() : null);
-  if (got > 0) {
-    await sleep(900);
-    for (let i = 0; i < got; i++) {
-      try { const r = await cli.fishingExchange('bait_feather'); if (r?.ok !== false) bait++; } catch { break; }
-    }
+  // FARM WORMS: ayam sudah gak di-spawn server — umpan sekarang digali dari gundukan cacing
+  if (bait < target) {
+    onEvent(`🪱 bait kurang (${bait}/${target}) — gali cacing di Whisperwood (target +${need})...`);
+    const got = await farmWorms(p, cli, onEvent, need, 180000, stop ? () => stop() : null);
+    bait += got;
+    onEvent(`🪱 gali selesai: +${got} bait (total ${bait})`);
   }
   return bait;
 }
@@ -1637,9 +1699,9 @@ async function cookBatchAtRoast(ctx, p, count) {
     const needWood = Math.min(12, Math.max(4, count)); // ±1 wood/ikan, buffer dikit
     const haveWood = Number(bp0.wood) || 0;
     if (haveWood < needWood) {
-      onEvent(`🪵 wood kurang buat masak (${haveWood}/${needWood}) — panen wood dulu...`);
+      onEvent(`🪵 wood kurang buat masak (${haveWood}/${needWood}) — panen wood dulu (target ${needWood - haveWood})...`);
       try { if (p && p.ready) p.close(); } catch {} // 1 akun 1 sesi presence — runWood buka sendiri
-      const gotWood = await runWood(ctx);
+      const gotWood = await runWood({ ...ctx, targetWood: needWood - haveWood, wood0: haveWood });
       onEvent(`🪵 wood siap: +${gotWood.wood || 0} — balik ke ROAST...`);
       p = await connectPresence(cli, onEvent); // sesi presence baru buat masak
     }
@@ -1727,6 +1789,10 @@ async function runFish(ctx) {
   // BAIT WAJIB: tiap catch makan 1 bait_feather. Pastikan stok dulu.
   const bait0 = await ensureBait(cli, p, onEvent, 15, stop).catch((e) => { onEvent('⚠️ bait: ' + String(e.message).slice(0, 50)); return 0; });
   onEvent(`🪶 bait siap: ${bait0}`);
+  if (bait0 === 0) {
+    onEvent('🛑 SKIP mancing: gak ada bait & gundukan cacing kering — coba lagi nanti');
+    return { err: 'no-bait', cast: 0, fish: 0 };
+  }
   let casts = 0, ok = 0, cooked = 0;
   let fishN = Number(((await cli.me().catch(() => ({}))).backpack || {}).fish || 0); // counter lokal — diupdate respons grantFishXp (hemat cli.me() tiap cast)
   let rodlessWarn = 0; // guard: nunggu spot miring tanpa rod = stop, jangan bakar waktu
@@ -1871,4 +1937,125 @@ async function runFish(ctx) {
 }
 
 // ============ EXPORT ============
-module.exports = { runRock, runWood, runCombat, runSpinner, runTutorial, runFish, runCook, connectPresence, persistLoot, pickNodeFixed, huntChickens };
+
+
+// ============ /sc — MINING DI TAMBANG (region 'mine') — stone+coal, offset tile -9.5 ============
+// Node rock di mine gak di-broadcast di res_snap — discovery via brute harv (res_evt node lain = source of truth).
+// Ritme: 1 swing / 2.8 dtk (client resmi mineRockDuration), hit tanpa proof — server push action_proof.
+async function harvestMineNode(p, tgt, onEvent, stop) {
+  const [C, R] = tgt.key.split(',').map(Number);
+  const OFF = -9.5;
+  p.pos.x = C + OFF; p.pos.z = (R + 1) + OFF;
+  let h = 0, hm = 99, loot = null, amt = null, myProof = '';
+  const onEvt = (d) => {
+    if (d.by === p.myId && (d.keys || []).includes(tgt.key)) {
+      h = d.h | 0; hm = d.hm | 0; if (d.actionProof) myProof = d.actionProof;
+      if (d.loot) loot = d.loot; if (d.amt != null) amt = Number(d.amt) | 0;
+      // pelajari kebenaran hasCoal dari ACK — simpan ke peta node
+      if (d.hasCoal != null) { const cur = (p.nodes || new Map()).get(tgt.key); if (cur) cur.hasCoal = !!d.hasCoal; }
+    }
+    if (d.t === 'action_proof' && (d.keys || []).includes(tgt.key)) myProof = d.proof || myProof;
+  };
+  p.on('res_evt', onEvt); p.on('msg', onEvt);
+  try {
+    for (let swing = 0; swing < 10 && !stop(); swing++) {
+      const mp = Math.min(1, (swing * 2800 + 1400) / 2800);
+      const b = { t: 'pos', region: 'mine', x: p.pos.x, y: 0.25, z: p.pos.z, ry: 0, mov: false,
+        outfit: (p.savedOutfit && Object.keys(p.savedOutfit || {}).length) ? p.savedOutfit : { outfitSchema: 15, hat: 0, top: 0, pants: 0, shoe: 0, skinTone: 1 },
+        le: p.lifeEpoch | 0, tut: (p.tut != null ? p.tut : -1), act: 'mine', eq: 'tool_pickaxe', mc: C, mr: R, mp };
+      try { p.presenceWs.send(JSON.stringify(b)); } catch {}
+      await sleep(1400);
+      if (hm < 99 && h >= hm) break;
+      const hit = { t: 'harv_hit', region: 'mine', k: 'rock', keys: [tgt.key], hasCoal: !!tgt.hasCoal, hasMetal: !!tgt.hasMetal };
+      if (myProof) hit.actionProof = myProof;
+      try { p.presenceWs.send(JSON.stringify(hit)); } catch {}
+      await sleep(1400);
+      if (hm < 99 && h >= hm) break;
+    }
+    await sleep(600);
+  } finally {
+    p.removeListener('res_evt', onEvt); p.removeListener('msg', onEvt);
+    p.clearAct && p.clearAct();
+  }
+  const felled = hm < 99 && h >= hm;
+  return { felled, h, hm, loot, yield: amt != null ? amt : 6 };
+}
+async function runMine(ctx) {
+  const { cli, stop, onEvent } = ctx;
+  const MINE_GRID = []; // grid tile mine: 0..19 (peta 20x20, offset -9.5)
+  for (let c = 0; c <= 19; c++) for (let r = 0; r <= 19; r++) MINE_GRID.push(`${c},${r}`);
+  onEvent('⛏️ masuk TAMBANG (region mine) — mining stone+coal...');
+  const p = await connectPresence(cli, onEvent);
+  watchLevelUps(p, ctx);
+  try { p.equip('tool_pickaxe'); } catch {}
+  try { p.setRegion('mine', 0.5, 0.5); await sleep(1500); } catch {}
+  for (let i = 0; i < 10 && p.region !== 'mine'; i++) await sleep(1000);
+  if (p.region !== 'mine') { onEvent('⚠️ gagal masuk region mine'); return; }
+  await sleep(2000);
+  // tunggu lifeEpoch dari snap self (wajib buat ACK harvest di mine)
+  let lw = 0; while ((p.lifeEpoch | 0) === 0 && lw < 10000) { await sleep(500); lw += 500; }
+  onEvent(`🔧 lifeEpoch=${p.lifeEpoch} region=${p.region}`);
+  let lastDiscovery = 0;
+  // LAYOUT RESMI dari client bundle (buildMineScene): 43 tile rock di mine — gak perlu discovery
+  const MINE_ROCK_TILES = '2,6 3,6 6,2 11,1 11,2 12,1 12,2 17,6 17,7 18,12 19,12 14,9 5,8 5,9 0,11 0,12 1,11 1,12 8,13 9,13 4,15 15,17 1,1 3,4 7,11 13,2 16,4 18,2 0,9 2,13 7,17 12,11 15,15 19,10 8,5 11,8 4,10 14,6 17,16 1,16 9,3 6,7 16,8'.split(' ');
+  const seedRockMap = () => {
+    if (!p.nodes) p.nodes = new Map();
+    const now = Date.now();
+    for (const k of MINE_ROCK_TILES) {
+      const cur = p.nodes.get(k) || {};
+      p.nodes.set(k, { kind: 'rock', hasCoal: !!cur.hasCoal, hasMetal: false, seen: now });
+    }
+    lastDiscovery = Date.now();
+  };
+  seedRockMap();
+  const discover = () => seedRockMap();
+  const dead = new Map();
+  let stone = 0, coal = 0, metal = 0, fails = 0;
+  const tileOffMine = -9.5; // offset mine resmi (bundle)
+  while (!stop()) {
+    ctx._lastBeat = Date.now();
+    // HP watch: bats/golem ngejar — kalau HP kritis, lari ke spawn & tunggu regen
+    if ((p.hp | 0) < 50) {
+      onEvent(`❤️ HP ${p.hp} — kabur ke spawn, tunggu regen...`);
+      try { p.setRegion('mine', 0.5, 0.5); } catch {}
+      let w = 0; while ((p.hp | 0) < 90 && !stop() && w < 60000) { await sleep(2000); w += 2000; }
+      dead.clear();
+    }
+    let tgt = pickNodeFixed(p, ['rock'], dead);
+    // KUNCI: node harus di dalam grid tambang 20x20 — res_evt region lain bocor masuk peta
+    while (tgt) {
+      const [c0, r0] = tgt.key.split(',').map(Number);
+      if (c0 >= 0 && c0 <= 19 && r0 >= 0 && r0 <= 19) break;
+      dead.set(tgt.key, Date.now() + 3600000); // bukan node mine — blacklist permanen-ish
+      tgt = pickNodeFixed(p, ['rock'], dead);
+    }
+    if (!tgt && Date.now() - lastDiscovery > 20000) discover(); // area kosong — discovery ulang
+    if (!tgt) { if (process.env.KINTARA_MINE_DEBUG) onEvent(`[dbg] nodes=${[...(p.nodes||new Map()).values()].filter(n=>n.kind==='rock').length} region=${p.region} hp=${p.hp}`); await ssleep(rnd(600, 1200)); continue; }
+    if (dead.size > 400) dead.clear();
+    const [C, R] = tgt.key.split(',').map(Number);
+    const dstx = C + tileOffMine, dstz = (R + 1) + tileOffMine;
+    if (Math.abs(p.pos.x - dstx) > 0.6 || Math.abs(p.pos.z - dstz) > 0.6) {
+      await p.walkTo(dstx, dstz, { maxSec: Math.min(12, 2 + Math.hypot(p.pos.x - dstx, p.pos.z - dstz) / 2) }).catch(() => {});
+    }
+    if ((p.hp | 0) < 50) continue; // recheck pasca jalan
+    if (process.env.KINTARA_MINE_DEBUG) onEvent(`[dbg] harvest ${tgt.key} pos=(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)})`);
+    // Mine: swing lambat 2.8 dtk, tanpa early-abort — server push action_proof sendiri
+    const res = await harvestMineNode(p, tgt, onEvent, stop).catch(() => ({}));
+    if (process.env.KINTARA_MINE_DEBUG) onEvent(`[dbg] hasil ${tgt.key}: ${JSON.stringify(res)}`);
+    if (res.felled) {
+      const loot = res.loot || (tgt.hasCoal ? 'coal' : 'stone');
+      const y = res.yield || 6;
+      persistLootAsync(cli, loot, y);
+      if (loot === 'stone') stone += y; else if (loot === 'coal') coal += y; else metal += y;
+      ctx.bump('felled'); ctx.bump(loot === 'stone' ? 'stone' : loot === 'coal' ? 'coal' : 'metal');
+      onEvent(`✅ tambang felled loot=${loot} x${y} (stone+${stone} coal+${coal} metal+${metal})`);
+      dead.set(tgt.key, Date.now()); fails = 0;
+      await ssleep(rnd(200, 600));
+    } else {
+      dead.set(tgt.key, Date.now()); fails++;
+      if (fails >= 25) { dead.clear(); fails = 0; discover(); onEvent('♻️ banyak node basi — rediscovery'); }
+    }
+  }
+  try { p.close(); } catch {}
+}
+module.exports = { runRock, runWood, runCombat, runSpinner, runTutorial, runFish, runCook, connectPresence, persistLoot, pickNodeFixed, huntChickens, runMine };
