@@ -1016,13 +1016,25 @@ async function runCombat(ctx, opts = {}) {
     await sleep(900);
   } catch (e) { onEvent('bank walk skip: ' + String(e.message).slice(0, 40)); }
   const pot = await ensureCombatSupplies(cli, onEvent);
-  if (pot.fatal) {
-    if (!ctx.manual) { // AUTO: stop biar gak bunuh diri
+  if (pot.fatal && !ctx.manual) {
+    // FIX: AUTO jangan langsung skip — farm wood sendiri (bahan potion), lalu retry beli.
+    const needH = Math.max(1, 6 - pot.health);
+    const woodNeed = Math.max(60, needH * 60);
+    onEvent(`🪓 AUTO: bahan potion kurang — panen wood target ${woodNeed} dulu, baru beli potion...`);
+    try { if (p && p.ready) p.close(); } catch {}
+    try { await runWood({ ...ctx, targetWood: woodNeed }); } catch (e) { onEvent('🪓 farm wood err: ' + String(e.message).slice(0, 40)); }
+    p = await connectPresence(cli, onEvent);
+    attachCombatEvents(p, ctx, dragon);
+    try { await p.walkTo(bank.BANK_WORLD.x, bank.BANK_WORLD.z, { maxSec: 30 }); await sleep(900); } catch {}
+    const pot2 = await ensureCombatSupplies(cli, onEvent);
+    if (pot2.fatal) {
       try { const r = await bank.depositAll(cli); } catch {}
       try { p.close(); } catch {}
       return { kills: 0, err: 'no-potions' };
     }
-    // MANUAL tanpa batas: bahan habis → panen wood sendiri buat potion, sesi lanjut
+    Object.assign(pot, pot2);
+  }
+  if (pot.fatal) {
     const np = await refillPotionsManual(ctx, p, pot, onEvent);
     if (!np) {
       try { const r = await bank.depositAll(cli); } catch {}
