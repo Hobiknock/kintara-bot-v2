@@ -1015,6 +1015,29 @@ async function runCombat(ctx, opts = {}) {
     await p.walkTo(bank.BANK_WORLD.x, bank.BANK_WORLD.z, { maxSec: 30 });
     await sleep(900);
   } catch (e) { onEvent('bank walk skip: ' + String(e.message).slice(0, 40)); }
+  // urutan baru (usul user): SEMUA inventory disimpan ke bank dulu → baru tarik bahan potion
+  try {
+    const r = await bank.depositAll(cli);
+    if (r && r.moved && r.moved.length) onEvent(`🏦 inventory disimpan: ${r.moved.join(',').slice(0, 80)}`);
+  } catch (e) { onEvent('bank deposit skip: ' + String(e.message).slice(0, 40)); }
+  try {
+    await p.walkTo(bank.BANK_WORLD.x, bank.BANK_WORLD.z, { maxSec: 30 });
+    await sleep(900);
+  } catch (e) { onEvent('bank walk skip: ' + String(e.message).slice(0, 40)); }
+  // GUARD lv combat: fase combat cuma sampai combat lv 5 — di atas itu skip (usul user)
+  if (!ctx.manual && !dragon) {
+    try {
+      const pid = cli.player?.id || ((await cli.me()).player?.id);
+      const st = await cli.playerStats(pid).catch(() => ({}));
+      const xp = Number((st.skillXp || {}).combat) || 0;
+      const clv = Math.floor(xp / 480) + 1;
+      if (clv > 5) {
+        onEvent(`⏭️ combat lv ${clv} > 5 — fase combat di-skip (aturan user)`);
+        try { p.close(); } catch {}
+        return { kills: 0, err: 'combat-cap5' };
+      }
+    } catch {}
+  }
   const pot = await ensureCombatSupplies(cli, onEvent);
   if (pot.fatal && !ctx.manual) {
     // FIX: AUTO jangan langsung skip — farm wood sendiri (bahan potion), lalu retry beli.
