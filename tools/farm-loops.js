@@ -1426,8 +1426,9 @@ async function doFishQuest(ctx, quest) {
       // masak tiap 8 ikan — pakai helper (keluar pond benar + retry ROAST)
       if (fishQN >= 8) {
         onEvent('🍳 masak batch (quest)...');
-        const c = await cookBatchAtRoast(ctx, p, fishQN);
-        if (c > 0) fishQN -= c;
+        const r = await cookBatchAtRoast(ctx, p, fishQN);
+        if (r.cooked > 0) fishQN -= r.cooked;
+        p = r.p || p;
         if (!(await gotoPond(p, onEvent))) onEvent('⚠️ gagal balik pond (quest)');
         if (p.region === 'pond') {
           try { p.equip('tool_fishing_rod'); } catch {}
@@ -1775,7 +1776,9 @@ async function cookBatchAtRoast(ctx, p, count) {
     if (cooked % 4 === 0 || cooked === count) onEvent(`🍳 masak ${cooked}/${count}`);
     await ssleep(4500); // 4.5 dtk/ikan — timer server
   }
-  return cooked;
+  // return { cooked, p } — p bisa GANTI di tengah (reconnect setelah farm wood);
+  // caller WAJIB adopt p balik, kalau nggak fishing lanjutan pakai presence mati (fish_spots gak pernah datang)
+  return { cooked, p };
 }
 
 // ============ /cook — masak semua ikan mentah (dipakai /fish & /cook) ============
@@ -1791,15 +1794,16 @@ async function runCook(ctx) {
     const me1 = await cli.me().catch(() => ({}));
     const raw1 = ((me1.backpack || {}).fish) || 0;
     if (raw1 < 1) { onEvent('⚠️ fish gagal dapat ikan — cook skip putaran ini'); return { cooked: 0, err: 'no_fish' }; }
-    return await cookBatchAtRoast(ctx, await connectPresence(cli, onEvent), raw1);
+    const r = await cookBatchAtRoast(ctx, await connectPresence(cli, onEvent), raw1);
+    return { cooked: r.cooked };
   }
   const p = await connectPresence(cli, onEvent);
   watchLevelUps(p, ctx);
   // walk & masak via helper yang sama (ROAST world — portal pond-aware, anti koordinat nyasar)
-  const cooked = await cookBatchAtRoast(ctx, p, raw);
+  const r = await cookBatchAtRoast(ctx, p, raw);
   try { p.close(); } catch {}
   await flushPersist();
-  return { cooked };
+  return { cooked: r.cooked };
 }
 
 async function runFish(ctx) {
@@ -1956,12 +1960,17 @@ async function runFish(ctx) {
       // masak tiap 8 ikan — pakai counter fishN (respons grantFishXp; buang cli.me() per cast)
       if (fishN >= 8) {
         onEvent('🍳 masak batch...');
-        const c = await cookBatchAtRoast(ctx, p, fishN);
-        cooked += c; fishN = Math.max(0, fishN - c);
-        onEvent(`🍳 batch done: +${c} cooked (total ${cooked})`);
+        const r = await cookBatchAtRoast(ctx, p, fishN);
+        cooked += r.cooked; fishN = Math.max(0, fishN - r.cooked);
+        p = r.p || p; // WAJIB adopt — presence bisa diganti pas farm wood di dalam cook
+        onEvent(`🍳 batch done: +${r.cooked} cooked (total ${cooked})`);
         // balik ke pond & re-equip rod (pola gotoPond terbukti — bukan walkTo dari world)
         // rod DI-EQUIP SEBELUM transisi (server validasi eq di pesan masuk pond)
         try { p.equip('tool_fishing_rod'); } catch {}
+        if (p.region === 'pond') { // paksa keluar pond dulu biar re-entry bawa rod (fish_spots butuh itu)
+          try { p.setRegion('world', 30.5, 0.5); } catch {}
+          let w = 0; while (p.region !== 'world' && w < 8000) { await sleep(650); w += 1000; }
+        }
         if (!(await gotoPond(p, onEvent))) onEvent('⚠️ gagal balik pond — coba loop berikutnya');
         if (p.region === 'pond') {
           try { p.equip('tool_fishing_rod'); } catch {}
