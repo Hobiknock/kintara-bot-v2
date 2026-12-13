@@ -1835,6 +1835,9 @@ async function runFish(ctx) {
     while (!stop()) {
       if (p.region !== 'pond') {
         onEvent('🚶 ke Pond...');
+        // FIX: rod harus EQUIPPED SEBELUM transisi — server cuma push fish_spots kalau
+        // pesan masuk pond bawa eq=tool_fishing_rod (equip setelah masuk = spot gak pernah datang)
+        try { p.equip('tool_fishing_rod'); } catch {}
         // 2-fase: jalan ke portal world (col 61, row 31 → 30.5, 0.5) → setRegion pond spawn (-18.5, 0.5)
         try { await p.walkTo(30.5, 0.5, { maxSec: 60 }); } catch {}
         if (Math.abs(p.pos.x - 30.5) < 1.5 && Math.abs(p.pos.z - 0.5) < 1.5) {
@@ -1957,6 +1960,8 @@ async function runFish(ctx) {
         cooked += c; fishN = Math.max(0, fishN - c);
         onEvent(`🍳 batch done: +${c} cooked (total ${cooked})`);
         // balik ke pond & re-equip rod (pola gotoPond terbukti — bukan walkTo dari world)
+        // rod DI-EQUIP SEBELUM transisi (server validasi eq di pesan masuk pond)
+        try { p.equip('tool_fishing_rod'); } catch {}
         if (!(await gotoPond(p, onEvent))) onEvent('⚠️ gagal balik pond — coba loop berikutnya');
         if (p.region === 'pond') {
           try { p.equip('tool_fishing_rod'); } catch {}
