@@ -45,6 +45,21 @@ async function pickHealthyShard(cli, onEvent, { skipShards = [] } = {}) {
   return null;
 }
 
+// ── MOUNT: kalau ada mount di slot, pakai speed boost-nya saat jalan (base +25%, client-side legit) ──
+const MOUNT_SPEED_PCT = Number(process.env.KINTARA_MOUNT_PCT || 25) / 100; // boost relatif
+function applyMount(p, bp) {
+  try {
+    const slots = (bp && bp.mountSlots) || [];
+    const has = slots.some((s) => s && /^mount_/.test(String(s.t)));
+    if (has) {
+      p._rideSpeed = (Number(process.env.KINTARA_WALK_SPEED) || 4.375) * (1 + MOUNT_SPEED_PCT);
+      return true;
+    }
+  } catch {}
+  p._rideSpeed = null;
+  return false;
+}
+
 async function connectPresence(cli, onEvent, attempt = 0, forceShard = null) {
   try {
     const srv = await cli.resolveServer();
@@ -89,6 +104,8 @@ async function connectPresence(cli, onEvent, attempt = 0, forceShard = null) {
     p.on('log', () => {});
     await p.connect();
     await sleep(1400); // cdknya 5 dtk → 2,5 dtk (presence ack udah cukup buat multi-tick)
+    // MOUNT: cek slot mount sekali per connect — ada mount = semua walkTo pakai speed boost
+    try { applyMount(p, ((await cli.me()).backpack) || {}); } catch {}
     return p;
   } catch (e) {
     // Tahan-502: Cloudflare kadang down ±10-15 mnt → retry jangan cuma 3x.
