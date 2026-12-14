@@ -271,7 +271,7 @@ function startAuto() {
       // CAP dinamis: kalau akun udah premium (1000 KINS held 24 jam — valueOut.locked false), gak ada cap.
       const me = await c.me().catch(() => null);
       const vo = me && me.valueOut;
-      const capped = vo ? (vo.locked === true) : avg >= FREE_AVG_CAP;
+      const capped = vo ? (vo.locked === true && avg >= 10) : avg >= FREE_AVG_CAP;
       if (capped && !auto) {
         const hrs = vo && Number(vo.eligibleInMs) > 0 ? (vo.eligibleInMs / 3600000).toFixed(1) : '?';
         await tg.send(`🎓 <b>CAP aktif</b> — avg lvl kamu <b>${avg}</b>, batas sementara ${FREE_AVG_CAP}.\n<i>${vo ? `Hold ${vo.minKins} $KINS masih ${vo.holdHours} jam — buka dalam ±${hrs} jam lagi. AUTO jalan lagi otomatis setelah itu, atau /auto nanti.` : 'Hold 1.000 $KINS 24 jam buat buka cap.'}</i>`).catch(() => {});
@@ -317,7 +317,7 @@ function startAuto() {
                 _avgCache = avg;
                 // CAP dinamis: cuma berhenti kalau server bilang masih locked (KINS belum 24 jam).
                 const vo = ((await c.me().catch(() => null)) || {}).valueOut;
-                const capped = vo ? (vo.locked === true) : avg >= FREE_AVG_CAP;
+                const capped = vo ? (vo.locked === true && avg >= 10) : avg >= FREE_AVG_CAP;
                 if (auto && capped) {
                   log(`[auto] CAP: avg ${avg} & valueOut.locked=${vo && vo.locked} — AUTO berhenti`);
                   if (current) current.ctx._stop = true;
