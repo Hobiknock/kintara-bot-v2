@@ -47,6 +47,16 @@ async function pickHealthyShard(cli, onEvent, { skipShards = [] } = {}) {
 
 // ── MOUNT: kalau ada mount di slot, pakai speed boost-nya saat jalan (base +25%, client-side legit) ──
 const MOUNT_SPEED_PCT = Number(process.env.KINTARA_MOUNT_PCT || 25) / 100; // boost relatif
+let _lastPresence = null; // presence terakhir — bukan /status (region & server aktif)
+function presenceInfo() {
+  const p = _lastPresence;
+  return {
+    region: p ? String(p.region || '?') : null,
+    shard: p ? String(p.shard || '?') : null,
+    mount: !!(p && p._rideSpeed),
+    connected: !!(p && p.presenceWs && p.presenceWs.readyState === 1),
+  };
+}
 function applyMount(p, bp) {
   try {
     const slots = (bp && bp.mountSlots) || [];
@@ -106,6 +116,7 @@ async function connectPresence(cli, onEvent, attempt = 0, forceShard = null) {
     await sleep(1400); // cdknya 5 dtk → 2,5 dtk (presence ack udah cukup buat multi-tick)
     // MOUNT: cek slot mount sekali per connect — ada mount = semua walkTo pakai speed boost
     try { applyMount(p, ((await cli.me()).backpack) || {}); } catch {}
+    _lastPresence = p; // utk /status: region & shard aktif
     return p;
   } catch (e) {
     // Tahan-502: Cloudflare kadang down ±10-15 mnt → retry jangan cuma 3x.
@@ -2128,4 +2139,14 @@ async function runMine(ctx) {
   }
   try { p.close(); } catch {}
 }
-module.exports = { runRock, runWood, runCombat, runSpinner, runTutorial, runFish, runCook, connectPresence, persistLoot, pickNodeFixed, huntChickens, runMine };
+// ── BANK OTOMATIS (improve #6): kalau backpack >=18/24 slot, deposit semua ke bank ──
+async function bankIfFull(cli, onEvent, threshold = 18) {
+  const me = await cli.me();
+  const used = (me.backpack.invSlots || []).filter(Boolean).length;
+  if (used < threshold) return null;
+  const n = await bank.depositAll(cli);
+  if (n > 0) log(`[bank] otomatis deposit ${n} item (backpack ${used}/24 penuh)`);
+  return n;
+}
+
+module.exports = { runRock, runWood, runCombat, runSpinner, runTutorial, runFish, runCook, connectPresence, persistLoot, pickNodeFixed, huntChickens, runMine, ensureGear, presenceInfo, bankIfFull };

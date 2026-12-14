@@ -234,7 +234,8 @@ const AUTO_FNS = {
 const AUTO_CHECK_MS = 30 * 1000; // cek target tiap 30 dtk
 // FREE MODE: akun gratis di-capped — AUTO berhenti otomatis saat avg level mencapai batas (default 10)
 const FREE_AVG_CAP = Number(process.env.KINTARA_FREE_AVG_CAP || 10);
-let auto = null; // { idx, cur, curWhy }
+let auto = null; // { idx, cur, curWhy, last, skipStreak, cooldownUntil, profile }
+let _hzState = null; // humanizer state global (rest status utk /auto)
 
 // claim quest yg sudah selesai (ala daily-quest.js repo). return daftar yg di-claim.
 async function claimReadyQuests(cli, onMsg) {
@@ -260,6 +261,19 @@ async function claimReadyQuests(cli, onMsg) {
 
 function startAuto() {
   if (auto) return `🔄 AUTO sudah jalan (${auto.cur || '?'}). /stop buat berhenti.`;
+  // SEDANG ISTIRAHAT (micro-break / tidur panjang / daily budget / jam tenang):
+  // JANGAN mulai — kasih tau user rest status + sisa waktu (biar jalan lagi bakal ngerusak pola istirahat)
+  if (_hzState && _hzState.pausedUntil && Date.now() < _hzState.pausedUntil) {
+    const leftMin = Math.max(1, Math.round((_hzState.pausedUntil - Date.now()) / 60000));
+    const reason = _hzState.wasSleep ? '😴 TIDUR PANJANG' : '☕ micro-break';
+    const jam = new Date(_hzState.pausedUntil).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    return panel('BOT SEDANG ISTIRAHAT', [
+      ['Status', `${reason} — AUTO gak jalan sekarang`],
+      ['Sisa istirahat', `${leftMin} mnt (sampai ±${jam})`],
+      ['Kenapa', _hzState.wasSleep ? 'daily budget habis / tidur panjang (pola manusia)' : 'jeda anti-deteksi'],
+      ['Aksi', 'ngapain juga — bangun nanti AUTO respawn otomatis'],
+    ], '😴');
+  }
   if (current) return `⛔ Sedang jalan: ${current.name}. Kirim /stop dulu, baru /auto.`;
   // FREE MODE CAP: jangan start kalau avg sudah mentok
   (async () => {
@@ -279,14 +293,63 @@ function startAuto() {
       }
     } catch {}
   })();
-  auto = { idx: 0, cur: null, curWhy: '', last: null };
+  // PROFIL HARIAN (improve #1): durasi fase per aktivitas diacak SEKALI per hari + disimpan —
+  // antar hari beda profil (hari ini 11/14/19, besok beda) biar pola gak berulang tiap restart
+  const acctName = process.env.KINTARA_ACCOUNT || 'default';
+  let profile = null;
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const pdir = path.join(process.cwd(), 'recon', 'profiles');
+    fs.mkdirSync(pdir, { recursive: true });
+    const pfile = path.join(pdir, acctName + '.json');
+    const today = new Date().toISOString().slice(0, 10);
+    if (fs.existsSync(pfile)) {
+      const j = JSON.parse(fs.readFileSync(pfile, 'utf8'));
+      if (j.day === today) profile = j;
+    }
+    if (!profile) {
+      profile = { day: today, mins: {} };
+      for (const a of AUTO_ORDER) profile.mins[a] = 10 + Math.floor(Math.random() * 11); // 10–20
+      profile.mins.combat = 5;
+      fs.writeFileSync(pfile, JSON.stringify(profile, null, 1));
+      log(`[auto] profil harian baru: ${JSON.stringify(profile.mins)}`);
+    }
+  } catch (e) { profile = null; log('[auto] profil harian err: ' + e.message); }
+
+  auto = { idx: 0, cur: null, curWhy: '', last: null, skipStreak: {}, cooldownUntil: {}, profile };
   (async () => {
     while (auto) {
-      // urutan ACAK: tiap fase pilih aktivitas acak (gak nyambung sama sebelumnya),
-      // dan tiap FASE KE-3 wajib combat (≈33% bagian combat biar XP senjata jalan)
-      const name = (auto.idx + 1) % 3 === 0
+      // JAM TENANG (improve #2): jam 00:00–06:59 → tidur sampai pagi + jitter (orang gak farming 24 jam)
+      const hNow = new Date().getHours();
+      if (hNow < 7) {
+        const wakeAt = new Date(); wakeAt.setHours(7, 0, 0, 0);
+        const sleepMs = (wakeAt - Date.now()) + Math.floor(Math.random() * 45) * 60000;
+        log(`[auto] jam tenang (0-7) — tidur sampai pagi ±${Math.round(sleepMs / 60000)} mnt`);
+        try { await tg.send(`🌙 <b>Jam tenang</b> — bot tidur sampai pagi (±${Math.round(sleepMs / 60000)} mnt). AUTO respawn otomatis.`).catch(() => {}); } catch {}
+        if (_hzState) { _hzState.pausedUntil = Date.now() + sleepMs; _hzState.wasSleep = true; }
+        auto = null; if (current) current.ctx._stop = true;
+        break;
+      }
+      // ROTASI XP CERDAS (improve #5): 70% pilih dari 2 skill level terendah (XP naiknya paling murah)
+      // SKIP-COOLDOWN (improve #3): aktivitas yang gagal 3x berturut dikasih cooldown 30 mnt, gak diulang terus
+      const pickable = AUTO_ORDER.filter((a) => !(auto.cooldownUntil[a] > Date.now()));
+      let candidates = pickable.length ? pickable : AUTO_ORDER;
+      try {
+        const c = await getClient();
+        const pid = c.player?.id || (await c.me()).player?.id;
+        const st = await c.playerStats(pid).catch(() => null);
+        if (st && st.skillXp) {
+          const SK2ACT = { mining: 'rock', woodcutting: 'wood', fishing: 'fish', combat: 'combat' };
+          const lv = (sk) => Math.floor((Number(st.skillXp[sk]) || 0) / 480) + 1;
+          const sorted = Object.keys(SK2ACT).sort((a, b) => lv(a) - lv(b));
+          const cheap = sorted.slice(0, 2).map((s) => SK2ACT[s]).filter((a) => candidates.includes(a));
+          if (cheap.length && Math.random() < 0.7) candidates = cheap;
+        }
+      } catch {}
+      const name = (auto.idx + 1) % 3 === 0 && candidates.includes('combat')
         ? 'combat'
-        : (() => { let n; do { n = AUTO_ORDER[Math.floor(Math.random() * AUTO_ORDER.length)]; } while (AUTO_ORDER.length > 1 && n === auto.last); return n; })();
+        : (() => { let n, tries = 0; do { n = candidates[Math.floor(Math.random() * candidates.length)]; tries++; } while (candidates.length > 1 && n === auto.last && tries < 8); return n; })();
       auto.last = name;
       auto.cur = name;
       const tgt = AUTO_TARGET[name];
@@ -296,7 +359,16 @@ function startAuto() {
       // patrol: cek target tiap 30 dtk (utk label summary saja — stop-nya murni timer durasi).
       // DURASI FASE ACAK 10–20 MNT — tiap fase beda panjang (kayak orang: nebang 11 mnt, mining 15 mnt, dst).
       const phaseStart = Date.now();
-      const PHASE_MAX_MS = name === 'combat' ? 5 * 60000 : (10 + Math.random() * 10) * 60000;
+      // PRE-FLIGHT CHECK (improve #10): tiap fase pastiin gear lengkap (rod/axe/pickaxe/sword) —
+      // kalau ada yang hilang di-grant otomatis, gak buang fase buat alat yang gak ada
+      try {
+        const c0 = await getClient();
+        const got = await loops.ensureGear(c0, onEvent).catch(() => null);
+        if (got && got.length) log('[auto] pre-flight grant: ' + got.join(', '));
+      } catch (e) { log('[auto] pre-flight err: ' + e.message); }
+      // PHASE_MAX: combat 5 mnt tetap; lainnya ikut profil harian (improve #1) ±10% jitter
+      const baseMin = (auto.profile && auto.profile.mins[name]) || (name === 'combat' ? 5 : 15);
+      const PHASE_MAX_MS = name === 'combat' ? 5 * 60000 : Math.round(baseMin * (0.9 + Math.random() * 0.2)) * 60000;
       log(`[auto] fase ${name} dijadwalkan ${Math.round(PHASE_MAX_MS / 60000)} mnt`);
       let _avgCheckedAt = 0, _avgCache = null;
       const timer = setInterval(() => {
@@ -378,6 +450,28 @@ function startAuto() {
       } finally {
         clearInterval(timer);
         current = null;
+        // SKIP-STREAK (improve #3): fase berakhir dengan err (skip) → catat streak; 3x berturut =
+        // cooldown 30 mnt biar gak ada pola "fish selalu skip". Sukses → streak reset.
+        if (auto) {
+          const errStr = typeof e !== 'undefined' && e && e.message ? String(e.message) : (ctx && ctx.lastErr ? String(ctx.lastErr) : null);
+          if (errStr && /no-potions|no-bait|no-wild|combat-cap5|skip/.test(errStr)) {
+            auto.skipStreak[name] = (auto.skipStreak[name] || 0) + 1;
+            if (auto.skipStreak[name] >= 3) {
+              auto.cooldownUntil[name] = Date.now() + 30 * 60000;
+              auto.skipStreak[name] = 0;
+              log(`[auto] ${name} gagal 3x berturut — cooldown 30 mnt (anti pola skip)`);
+              try { await tg.send(`🧊 ${activityLabel(name)} gagal berulang — di-cooldown 30 mnt biar polanya gak ketahuan bot.`).catch(() => {}); } catch {}
+            }
+          } else {
+            auto.skipStreak[name] = 0;
+          }
+          // BANK OTOMATIS (improve #6): backpack >=18/24 slot → deposit semua sebelum lanjut
+          try {
+            const cE = await getClient();
+            const dep = await loops.bankIfFull(cE, onEvent).catch(() => null);
+            if (dep) { log(`[auto] bank-otomatis: ${dep} item dideposit`); }
+          } catch {}
+        }
         if (auto) auto.idx++;
       }
       if (!auto) break;
@@ -486,10 +580,20 @@ async function hStatus() {
   const act = current ? activityLabel(current.name) : 'idle';
   const age = current ? fmtAgeMin(Math.round((Date.now() - current.startedAt) / 60000)) : '—';
   const ses = current ? sumRows(current.name, current.ctx.counters || {}) : [['Status', 'no active session']];
+  // REGION + SERVER aktif (dari presence terakhir farm-loops) + status istirahat
+  const pi = (() => { try { return loops.presenceInfo(); } catch { return null; } })();
+  const REGION_LABEL = { world: '🌍 World', pond: '🎣 Pond', eldergrove: '🌲 Whisperwood', mine: '⛏ Mine', desert: '🏜 Desert', wild1: '🌿 Wild 1', wild2: '🌿 Wild 2' };
+  const regionRow = pi && pi.region ? [`🗺 Region`, `${REGION_LABEL[pi.region] || pi.region}${pi.mount ? ' 🐋 (mount)' : ''}`] : [`🗺 Region`, '—'];
+  const shardRow = pi && pi.shard ? [`🖧 Server`, `shard ${pi.shard}`] : [`🖧 Server`, '—'];
+  const restRow = (!_hzState || !_hzState.pausedUntil || Date.now() >= _hzState.pausedUntil) ? null
+    : [`😴 Istirahat`, `sisa ${Math.max(1, Math.round((_hzState.pausedUntil - Date.now()) / 60000))} mnt`];
   return panel2('KINTARA BOT STATUS', [
     ['🎯 Active', current ? act : 'idle'],
     ['⏱️ Durasi', current ? age : '—'],
     ['🧠 Auto', auto ? '🟢 ON' : '🔴 OFF'],
+    regionRow,
+    shardRow,
+    ...(restRow ? [restRow] : []),
     ...ses.map(([k, v]) => [`📈 ${k}`, v]),
   ], [
     ['🪨 Stone', String(bp.stone || 0)],
@@ -937,6 +1041,7 @@ const commands = {
   // masih macet 3 mtk kemudian = exit → keeper restart proses (bot selalu hidup lagi).
   let pollFails = 0; // fetch-failure BERUNTUN → exit, keeper restart = koneksi TCP Telegram fresh
   const hzState = humanizerState();
+  _hzState = hzState; // global — startAuto perlu tau bot lagi istirahat apa nggak
   // PATCH AUTOSTART: KINTARA_AUTOSTART=1 → bot langsung farming (auto cycle) tanpa nunggu command
   // MULTI mode: JANGAN autostart farming di proses ctl (bentrok dgn kintara-farm multi-wallet — 2 sesi 1 akun = kick)
   if (String(process.env.KINTARA_AUTOSTART || '0') === '1') {
