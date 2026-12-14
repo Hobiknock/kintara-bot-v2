@@ -320,16 +320,19 @@ function startAuto() {
   auto = { idx: 0, cur: null, curWhy: '', last: null, skipStreak: {}, cooldownUntil: {}, profile };
   (async () => {
     while (auto) {
-      // JAM TENANG (improve #2): jam 00:00–06:59 → tidur sampai pagi + jitter (orang gak farming 24 jam)
+      // JAM TENANG (improve #2): jam 00:00–06:59 → tidur sampai pagi + jitter (orang gak farming 24 jam).
+      // TIDAK mematikan auto — cuma tidur di dalam loop, bangun langsung lanjut fase (respawn natural).
       const hNow = new Date().getHours();
       if (hNow < 7) {
         const wakeAt = new Date(); wakeAt.setHours(7, 0, 0, 0);
         const sleepMs = (wakeAt - Date.now()) + Math.floor(Math.random() * 45) * 60000;
-        log(`[auto] jam tenang (0-7) — tidur sampai pagi ±${Math.round(sleepMs / 60000)} mnt`);
-        try { await tg.send(`🌙 <b>Jam tenang</b> — bot tidur sampai pagi (±${Math.round(sleepMs / 60000)} mnt). AUTO respawn otomatis.`).catch(() => {}); } catch {}
+        log(`[auto] jam tenang (0-7) — tidur in-loop sampai pagi ±${Math.round(sleepMs / 60000)} mnt`);
+        try { await tg.send(`🌙 <b>Jam tenang</b> — bot tidur sampai pagi (±${Math.round(sleepMs / 60000)} mnt), AUTO tetap ON dan lanjut sendiri pas pagi.`).catch(() => {}); } catch {}
         if (_hzState) { _hzState.pausedUntil = Date.now() + sleepMs; _hzState.wasSleep = true; }
-        auto = null; if (current) current.ctx._stop = true;
-        break;
+        await sleep(sleepMs);
+        if (_hzState) { _hzState.pausedUntil = 0; }
+        if (!auto) break;
+        continue;
       }
       // ROTASI XP CERDAS (improve #5): 70% pilih dari 2 skill level terendah (XP naiknya paling murah)
       // SKIP-COOLDOWN (improve #3): aktivitas yang gagal 3x berturut dikasih cooldown 30 mnt, gak diulang terus
