@@ -1842,17 +1842,21 @@ async function runFish(ctx) {
         // FIX: rod harus EQUIPPED SEBELUM transisi — server cuma push fish_spots kalau
         // pesan masuk pond bawa eq=tool_fishing_rod (equip setelah masuk = spot gak pernah datang)
         try { p.equip('tool_fishing_rod'); } catch {}
-        // 2-fase: jalan ke portal world (col 61, row 31 → 30.5, 0.5) → setRegion pond spawn (-18.5, 0.5)
-        try { await p.walkTo(30.5, 0.5, { maxSec: 60 }); } catch {}
-        if (Math.abs(p.pos.x - 30.5) < 1.5 && Math.abs(p.pos.z - 0.5) < 1.5) {
-          p.setRegion('pond', -18.5, 0.5);
-          let w = 0; while (p.region !== 'pond' && w < 10000) { await sleep(650); w += 1000; }
-        }
-        if (p.region === 'pond') {
-          p.pos.x = -18.5; p.pos.z = 0;
-          try { p.equip('tool_fishing_rod'); } catch {} // WAJIB: server push fish_spots cuma kalau rod equipped (tool_fishing_rod!)
-          await sleep(1100);
-          await p.walkTo(FISH_SPOT.x, FISH_SPOT.z, { maxSec: 12 }).catch(() => {});
+        // FIX 2: region apapun (eldergrove/mine/wild) → pulang ke world dulu via gotoPond
+        // (dulu: walkTo portal pakai koordinat region aktif = nyasar, transisi ditolak server)
+        if (p.region !== 'world') {
+          if (!(await gotoPond(p, onEvent))) { onEvent('⚠️ gagal ke pond via gotoPond — retry 5 dtk'); await sleep(5000); continue; }
+        } else {
+          // 2-fase: jalan ke portal world (col 61, row 31 → 30.5, 0.5) → setRegion pond spawn (-18.5, 0.5)
+          try { await p.walkTo(30.5, 0.5, { maxSec: 60 }); } catch {}
+          if (Math.abs(p.pos.x - 30.5) < 1.5 && Math.abs(p.pos.z - 0.5) < 1.5) {
+            p.setRegion('pond', -18.5, 0.5);
+            let w = 0; while (p.region !== 'pond' && w < 10000) { await sleep(650); w += 1000; }
+          }
+          if (p.region === 'pond') {
+            p.pos.x = -18.5; p.pos.z = 0;
+            await p.walkTo(FISH_SPOT.x, FISH_SPOT.z, { maxSec: 12 }).catch(() => {});
+          }
         }
         if (p.region !== 'pond') { await sleep(1600); continue; }
       }
