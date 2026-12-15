@@ -1434,6 +1434,10 @@ async function doFishQuest(ctx, quest) {
         const ccol = Math.max(2, spot.c - 2), crow = spot.r + ((n - 1) >> 1);
         await p.walkTo(ccol - 19.5, crow - 20, { maxSec: 12 }).catch(() => {});
       }
+      // SHORE FIX: jangan cast dari tengah air (keliatan bot) — pastiin berdiri di darat
+      if (!(await standShoreTile(p, spot, p.fishSpotSize || 2, onEvent))) {
+        await ssleep(3000); continue;
+      }
       const castCol = spot.c, castRow = spot.r + ((n - 1) >> 1);
       p.fishBiteAt = null;
       p.setFishing(castCol, castRow, 0); // wait phase — mulai cast bener
@@ -1950,6 +1954,10 @@ async function runFish(ctx) {
         const ccol = Math.max(2, spot.c - 2), crow = spot.r + ((n - 1) >> 1);
         await p.walkTo(ccol - 19.5, crow - 20, { maxSec: 12 }).catch(() => {});
       }
+      // SHORE FIX: jangan cast dari tengah air (keliatan bot) — pastiin berdiri di darat
+      if (!(await standShoreTile(p, spot, n, onEvent))) {
+        await ssleep(3000); continue;
+      }
       // cast: pilih tile dlm spot (c = sisi barat spot, r tengah)
       const castCol = spot.c, castRow = spot.r + ((n - 1) >> 1);
       p.fishBiteAt = null;
@@ -2139,6 +2147,37 @@ async function runMine(ctx) {
   }
   try { p.close(); } catch {}
 }
+// ── SHORE FIX: bot harus berdiri di DARAT (tile di luar semua rect fishSpots = air).
+// Kalau tile sekarang masih di dalam spot (tengah air!), jalan ke tile shore kandidat
+// (ring keliling rect spot, jarak 1 tile) dan verifikasi lagi. Return true = aman darat.
+function tileInAnySpot(col, row, spots, n) {
+  for (const s of spots || []) {
+    if (col >= s.c && col < s.c + n && row >= s.r && row < s.r + n) return true;
+  }
+  return false;
+}
+async function standShoreTile(p, spot, n, onEvent) {
+  const spots = p.fishSpots || [spot];
+  const pt = p.pondTile();
+  if (!tileInAnySpot(pt.col, pt.row, spots, n)) return true; // udah darat
+  // kandidat shore: keliling rect spot jarak 1 (barat, selatan, utara, timur)
+  const cands = [];
+  for (let r = spot.r; r < spot.r + n; r++) cands.push({ c: spot.c - 1, r });
+  for (let c = spot.c; c < spot.c + n; c++) cands.push({ c, r: spot.r + n });
+  for (let c = spot.c; c < spot.c + n; c++) cands.push({ c, r: spot.r - 1 });
+  for (let r = spot.r; r < spot.r + n; r++) cands.push({ c: spot.c + n, r });
+  const good = cands.filter((t) => !tileInAnySpot(t.c, t.r, spots, n) && t.c >= 1 && t.r >= 1);
+  for (const t of good) {
+    try { await p.walkTo(t.c - 19.5, t.r - 20, { maxSec: 10 }); } catch { continue; }
+    const nt = p.pondTile();
+    if (!tileInAnySpot(nt.col, nt.row, spots, n)) {
+      if (onEvent) onEvent('🚶 geser ke darat (shore) dulu — gak mancing dari tengah air');
+      return true;
+    }
+  }
+  return false; // semua kandidat gagal — jangan cast (biar gak keliatan bot di air)
+}
+
 // ── BANK OTOMATIS (improve #6): kalau backpack >=18/24 slot, deposit semua ke bank ──
 async function bankIfFull(cli, onEvent, threshold = 18) {
   const me = await cli.me();
