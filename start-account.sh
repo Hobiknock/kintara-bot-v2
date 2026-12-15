@@ -20,7 +20,7 @@ SCREEN="kintara-$NAME"
 mkdir -p recon/multi logs
 
 screen -S "$SCREEN" -X quit 2>/dev/null || true
-screen -dmS "$SCREEN" bash -c "TZ='Asia/Jakarta' KINTARA_ACCOUNT='$NAME' KINTARA_JITTER=0.45 KINTARA_PHASE_MAX_MIN=12 KINTARA_AVOID_SERVERS='12' node $(pwd)/tools/telegram-ctl.js >> $(pwd)/recon/multi/$NAME.out 2>&1"
+screen -dmS "$SCREEN" bash -c "TZ='Asia/Jakarta' KINTARA_ACCOUNT='$NAME' KINTARA_JITTER=0.45 KINTARA_PHASE_MAX_MIN=12 KINTARA_AVOID_SERVERS='12' KINTARA_DAILY_MAX_H_A='14' KINTARA_DAILY_MAX_H_B='18' node $(pwd)/tools/telegram-ctl.js >> $(pwd)/recon/multi/$NAME.out 2>&1"
 sleep 2
 if screen -ls 2>/dev/null | grep -q "$SCREEN"; then
   echo "🚀 Akun '$NAME' jalan di screen '$SCREEN'"
