@@ -364,12 +364,15 @@ function startAuto() {
       // patrol: cek target tiap 30 dtk (utk label summary saja — stop-nya murni timer durasi).
       // DURASI FASE ACAK 10–20 MNT — tiap fase beda panjang (kayak orang: nebang 11 mnt, mining 15 mnt, dst).
       const phaseStart = Date.now();
-      // PRE-FLIGHT CHECK (improve #10): tiap fase pastiin gear lengkap (rod/axe/pickaxe/sword) —
-      // kalau ada yang hilang di-grant otomatis, gak buang fase buat alat yang gak ada
+      // PRE-FLIGHT CHECK (improve #10): tiap fase pastiin gear lengkap (rod/axe/pickaxe/sword).
+      // PENTING: grant tool axe/pickaxe WAJIB ada presence WS aktif (server: presence_required) —
+      // jadi konek dulu baru grant (dulu grant sebelum konek = axe/pickaxe gak pernah keambil)
       try {
         const c0 = await getClient();
+        const p0 = await loops.connectPresence(c0, onEvent);
         const got = await loops.ensureGear(c0, onEvent).catch(() => null);
-        if (got && got.length) log('[auto] pre-flight grant: ' + got.join(', '));
+        if (got && got.got && got.got.length) log('[auto] pre-flight grant: ' + got.got.join(', '));
+        try { p0.close(); } catch {}
       } catch (e) { log('[auto] pre-flight err: ' + e.message); }
       // PHASE_MAX: combat 5 mnt tetap; lainnya ikut profil harian (improve #1) ±10% jitter
       const baseMin = (auto.profile && auto.profile.mins[name]) || (name === 'combat' ? 5 : 15);
