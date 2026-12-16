@@ -373,7 +373,9 @@ function startAuto() {
       } catch (e) { log('[auto] pre-flight err: ' + e.message); }
       // PHASE_MAX: combat 5 mnt tetap; lainnya ikut profil harian (improve #1) ±10% jitter
       const baseMin = (auto.profile && auto.profile.mins[name]) || (name === 'combat' ? 5 : 15);
-      const PHASE_MAX_MS = name === 'combat' ? 5 * 60000 : Math.round(baseMin * (0.75 + Math.random() * 0.5)) * 60000;
+      let phaseMin = Math.round(baseMin * (0.75 + Math.random() * 0.5));
+      if (name === 'fish') phaseMin = Math.min(phaseMin, 14); // hard cap fishing < 15 mnt
+      const PHASE_MAX_MS = name === 'combat' ? 5 * 60000 : phaseMin * 60000;
       log(`[auto] fase ${name} dijadwalkan ${Math.round(PHASE_MAX_MS / 60000)} mnt`);
       let _avgCheckedAt = 0, _avgCache = null;
       const timer = setInterval(() => {
