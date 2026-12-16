@@ -312,6 +312,7 @@ function startAuto() {
       profile = { day: today, mins: {} };
       for (const a of AUTO_ORDER) profile.mins[a] = 10 + Math.floor(Math.random() * 11); // 10–20
       profile.mins.combat = 5;
+      profile.mins.fish = 8 + Math.floor(Math.random() * 6); // fishing 8–13 mnt (< 15, request user)
       fs.writeFileSync(pfile, JSON.stringify(profile, null, 1));
       log(`[auto] profil harian baru: ${JSON.stringify(profile.mins)}`);
     }
