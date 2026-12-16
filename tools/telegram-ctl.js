@@ -350,7 +350,8 @@ function startAuto() {
           if (cheap.length && Math.random() < 0.7) candidates = cheap;
         }
       } catch {}
-      const name = (auto.idx + 1) % 3 === 0 && candidates.includes('combat')
+      // COMBAT tiap FASE KE-5 (request user) — sisanya rotasi XP cerdas
+      const name = (auto.idx + 1) % 5 === 0 && candidates.includes('combat')
         ? 'combat'
         : (() => { let n, tries = 0; do { n = candidates[Math.floor(Math.random() * candidates.length)]; tries++; } while (candidates.length > 1 && n === auto.last && tries < 8); return n; })();
       auto.last = name;
