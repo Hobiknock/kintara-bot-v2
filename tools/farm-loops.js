@@ -483,7 +483,7 @@ async function runRock(ctx) {
           emptyRotas++; // tiap rotasi habisnya area = sinyal area steril
           onEvent(`🔄 area habis — rotasi ke titik ${wp[0]},${wp[1]}...`);
           await p.walkTo(wp[0], wp[1], { maxSec: 20 }).catch(() => {});
-          await ssleep(rnd(500, 1000)); skipStreak = 0; felledSinceMove = 0;
+          await humanPause(); skipStreak = 0; felledSinceMove = 0;
           let wn = 0; while (!(p.nodes && [...p.nodes.values()].some((n) => n.kind === 'rock')) && wn < 8000) { await sleep(650); wn += 1000; }
           // AREA STERIL: 2x putaran waypoint penuh (24 rotasi) tanpa 1 pun felled → PINDAH ZONA otomatis
           if (emptyRotas >= POND_WP.length * 2 && felledSinceMove === 0) {
@@ -555,7 +555,7 @@ async function runRock(ctx) {
         }
       }
       if (dead.size) { dead.clear(); onEvent(`♻️ blacklist reset — cari node respawn${skips ? ` (${skips} skip mode ${mode})` : ''}`); skips = 0; }
-      await ssleep(rnd(400, 800)); continue; // dipangkas
+      await humanPause(); continue; // humanized (long-tail gap)
     }
     emptyRotas = 0; // node ketemu → area ada isi, reset penghitung steril
     // jalan dulu ke samping node (realistis, kaya orang) — jarak pendek karena pilih terdekat
@@ -575,7 +575,7 @@ async function runRock(ctx) {
       lastFelledAt = Date.now(); // hotfix stuck: catat panen sukses
       dead.set(tgt.key, Date.now()); // node habis — tunggu respawn
       skipStreak = 0; felledSinceMove++; // panen sukses → reset streak, catat progres sejak rotasi
-      await ssleep(rnd(200, 600)); // jeda antar node — dipangkas (client-only; protokol tetap)
+      await humanPause(); // jeda antar node — humanized long-tail (anti-metronom)
       // AUTO-BANK: cek inv tiap ≥3 jam / counter sesi ≥ threshold — deposit kalau inv stone+coal ≥ 10.000
       const nowB = Date.now();
       if ((stone + coal >= AUTOBANK_MIN || nowB > nextBankCheck)) {
@@ -838,7 +838,7 @@ async function runWood(ctx) {
       }
       onEvent(`✅ tree felled (wood+${wood})`);
       dead.set(tgt.key, Date.now());
-      await ssleep(rnd(200, 600)); // dipangkas
+      await humanPause(); // humanized long-tail (dulu 200-600ms = pola metronom)
     } else {
       fails++; dead.set(tgt.key, Date.now() + (p.region === 'pond' ? 150000 : 0)); // pond: blacklist 2.5 mnt (pola runRock)
       if (fails % 10 === 1) onEvent(`⚠️ ${fails} node skip (gagal/depleted)`);
@@ -1444,7 +1444,7 @@ async function doFishQuest(ctx, quest) {
       casts++; ctx.bump('cast');
       // tunggu fish_bite — EVENT-DRIVEN (reaksi instan, dulu polling 1 dtk)
       const biteAt = await waitForBite(p, 20000, stop);
-      if (!biteAt) { p.setAct(null); await ssleep(rnd(300, 800)); continue; }
+      if (!biteAt) { p.setAct(null); await humanPause(); continue; }
       const waitMs = Math.max(0, biteAt - Date.now());
       if (waitMs > 0) await sleep(waitMs);
       p.setFishing(castCol, castRow, 1); await sleep(FISH_STRIKE_MS); // strike
@@ -1967,7 +1967,7 @@ async function runFish(ctx) {
       const biteAt = await waitForBite(p, 20000, stop);
       if (!biteAt) { // gak ada gigitan / spot pindah — cancel & re-cast
         p.setAct(null);
-        await ssleep(rnd(300, 800));
+        await humanPause();
         continue;
       }
       // tunggu sampai ms habis lalu strike
@@ -2019,7 +2019,7 @@ async function runFish(ctx) {
         }
       }
       if (!p.ready) { onEvent('🔌 reconnect...'); try { p.close(); } catch {} p = await connectPresence(cli, onEvent); }
-      await ssleep(rnd(500, 1200)); // jeda antar cast — dipangkas (client-side; timer server tetap)
+      await humanPause(); // jeda antar cast — humanized long-tail
     }
   } finally { try { p.close(); } catch {} }
   return { casts, ok, cooked };
@@ -2177,6 +2177,17 @@ async function standShoreTile(p, spot, n, onEvent) {
   }
   return false; // semua kandidat gagal — jangan cast (biar gak keliatan bot di air)
 }
+
+// ── HUMAN GAP: delay antar aksi farming pakai distribusi long-tail (bukan metronom!).
+// 70%: 1.5–7 dtk | 25%: 7–20 dtk (melamun sebentar) | 5%: 20–70 dtk (lihat map/cek quest).
+// Dulu rnd(200,600) → 41% jeda PERSIS 5 dtk di 16k penebangan = fingerprint bot (2x restricted).
+function humanGap() {
+  const r = Math.random();
+  if (r < 0.70) return rnd(1500, 7000);
+  if (r < 0.95) return rnd(7000, 20000);
+  return rnd(20000, 70000);
+}
+async function humanPause() { await ssleep(humanGap()); }
 
 // ── BANK OTOMATIS (improve #6): kalau backpack >=18/24 slot, deposit semua ke bank ──
 async function bankIfFull(cli, onEvent, threshold = 18) {
