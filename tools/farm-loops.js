@@ -728,7 +728,7 @@ async function runWood(ctx) {
     if (!tgt) {
       const known = p.knownNodes('tree').length;
       if (Date.now() - lastEmptyLog > 60000) { lastEmptyLog = Date.now(); onEvent(`⏳ 0 node tree di ${zone === 'pond' ? 'POND' : 'world'} (${known} terlihat — respawn/rotasi)...`); }
-      await ssleep(rnd(1200, 2000));
+      await humanPause();
       emptyTicks++;
       // QUICK-ESCAPE: POND semua tree-nya depleted (terlihat tapi gak pickable) 20 tick (~45 dtk)
       // → langsung fallback ke cluster tree WORLD. Jangan nunggu siklus steril penuh (~20 mnt) —
@@ -2119,7 +2119,7 @@ async function runMine(ctx) {
       tgt = pickNodeFixed(p, ['rock'], dead);
     }
     if (!tgt && Date.now() - lastDiscovery > 20000) discover(); // area kosong — discovery ulang
-    if (!tgt) { if (process.env.KINTARA_MINE_DEBUG) onEvent(`[dbg] nodes=${[...(p.nodes||new Map()).values()].filter(n=>n.kind==='rock').length} region=${p.region} hp=${p.hp}`); await ssleep(rnd(600, 1200)); continue; }
+    if (!tgt) { if (process.env.KINTARA_MINE_DEBUG) onEvent(`[dbg] nodes=${[...(p.nodes||new Map()).values()].filter(n=>n.kind==='rock').length} region=${p.region} hp=${p.hp}`); await humanPause(); continue; }
     if (dead.size > 400) dead.clear();
     const [C, R] = tgt.key.split(',').map(Number);
     const dstx = C + tileOffMine, dstz = (R + 1) + tileOffMine;
@@ -2139,7 +2139,7 @@ async function runMine(ctx) {
       ctx.bump('felled'); ctx.bump(loot === 'stone' ? 'stone' : loot === 'coal' ? 'coal' : 'metal');
       onEvent(`✅ tambang felled loot=${loot} x${y} (stone+${stone} coal+${coal} metal+${metal})`);
       dead.set(tgt.key, Date.now()); fails = 0;
-      await ssleep(rnd(200, 600));
+      await humanPause();
     } else {
       dead.set(tgt.key, Date.now()); fails++;
       if (fails >= 25) { dead.clear(); fails = 0; discover(); onEvent('♻️ banyak node basi — rediscovery'); }
