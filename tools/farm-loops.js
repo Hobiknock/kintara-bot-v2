@@ -108,7 +108,7 @@ async function connectPresence(cli, onEvent, attempt = 0, forceShard = null) {
         await cli.saveBackpack(buildBackpackBody(st.backpack, st.stateSeq, []));
       }
     } catch {}
-    const p = new Presence(shardStr, { clientRef: cli, wsBaseUrl: wsBase, connectToken, savedOutfit: cli._outfitCache || null });
+    const p = new Presence(shardStr, { clientRef: cli, wsBaseUrl: wsBase, connectToken, savedOutfit: await ensureOutfit(cli) });
     p.setCookie(cli.cookie, cli.player);
     p.tut = -1; // tutorial selesai (akun farm)
     p.on('log', () => {});
@@ -2176,6 +2176,29 @@ async function standShoreTile(p, spot, n, onEvent) {
     }
   }
   return false; // semua kandidat gagal — jangan cast (biar gak keliatan bot di air)
+}
+
+// ── OUTFIT: char gak boleh keliatan polos ke player lain (fallback default = telanjang = sinyal bot).
+// Kalau me().outfit kosong/0 → generate outfit random, save ke server, cache. Sekali doang per connect.
+const OUTFIT_MAX = { hat: 6, top: 8, pants: 6, shoe: 5 };
+async function ensureOutfit(cli) {
+  try {
+    const me = await cli.me();
+    const o = (me && me.outfit) || {};
+    const dressed = !!(o && (o.top || o.pants || o.hat || o.shoe));
+    if (dressed) { cli._outfitCache = o; return o; }
+    const hex = () => Math.floor(Math.random() * 0xffffff);
+    const outfit = {
+      outfitSchema: 15, hat: rnd(OUTFIT_MAX.hat), top: rnd(OUTFIT_MAX.top), pants: rnd(OUTFIT_MAX.pants), shoe: rnd(OUTFIT_MAX.shoe),
+      hatC: hex(), topC: hex(), pantsC: hex(), shoeC: hex(), strapC: hex(), skinTone: 1 + rnd(6),
+      aura: null, cape: null, eyeFx: null, hatFx: null, wings: null,
+      topFx: null, pantsFx: null, shoeFx: null, glasses: null,
+      faceMask: null, handProp: null, torsoDecal: null, pantsPattern: null, shoeCosmetic: null,
+    };
+    await cli.saveOutfit({ outfit }).catch(() => {});
+    cli._outfitCache = outfit;
+    return outfit;
+  } catch { return cli._outfitCache || null; }
 }
 
 // ── HUMAN GAP: delay antar aksi farming pakai distribusi long-tail (bukan metronom!).
