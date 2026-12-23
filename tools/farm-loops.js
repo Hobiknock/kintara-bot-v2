@@ -483,7 +483,7 @@ async function runRock(ctx) {
           emptyRotas++; // tiap rotasi habisnya area = sinyal area steril
           onEvent(`🔄 area habis — rotasi ke titik ${wp[0]},${wp[1]}...`);
           await p.walkTo(wp[0], wp[1], { maxSec: 20 }).catch(() => {});
-          await humanPause(); skipStreak = 0; felledSinceMove = 0;
+          await ssleep(rnd(500, 1000)); skipStreak = 0; felledSinceMove = 0;
           let wn = 0; while (!(p.nodes && [...p.nodes.values()].some((n) => n.kind === 'rock')) && wn < 8000) { await sleep(650); wn += 1000; }
           // AREA STERIL: 2x putaran waypoint penuh (24 rotasi) tanpa 1 pun felled → PINDAH ZONA otomatis
           if (emptyRotas >= POND_WP.length * 2 && felledSinceMove === 0) {
@@ -555,7 +555,7 @@ async function runRock(ctx) {
         }
       }
       if (dead.size) { dead.clear(); onEvent(`♻️ blacklist reset — cari node respawn${skips ? ` (${skips} skip mode ${mode})` : ''}`); skips = 0; }
-      await humanPause(); continue; // humanized (long-tail gap)
+      await ssleep(rnd(400, 800)); continue; // dipangkas
     }
     emptyRotas = 0; // node ketemu → area ada isi, reset penghitung steril
     // jalan dulu ke samping node (realistis, kaya orang) — jarak pendek karena pilih terdekat
@@ -728,7 +728,7 @@ async function runWood(ctx) {
     if (!tgt) {
       const known = p.knownNodes('tree').length;
       if (Date.now() - lastEmptyLog > 60000) { lastEmptyLog = Date.now(); onEvent(`⏳ 0 node tree di ${zone === 'pond' ? 'POND' : 'world'} (${known} terlihat — respawn/rotasi)...`); }
-      await humanPause();
+      await ssleep(rnd(1200, 2000));
       emptyTicks++;
       // QUICK-ESCAPE: POND semua tree-nya depleted (terlihat tapi gak pickable) 20 tick (~45 dtk)
       // → langsung fallback ke cluster tree WORLD. Jangan nunggu siklus steril penuh (~20 mnt) —
@@ -1444,7 +1444,7 @@ async function doFishQuest(ctx, quest) {
       casts++; ctx.bump('cast');
       // tunggu fish_bite — EVENT-DRIVEN (reaksi instan, dulu polling 1 dtk)
       const biteAt = await waitForBite(p, 20000, stop);
-      if (!biteAt) { p.setAct(null); await humanPause(); continue; }
+      if (!biteAt) { p.setAct(null); await ssleep(rnd(300, 800)); continue; }
       const waitMs = Math.max(0, biteAt - Date.now());
       if (waitMs > 0) await sleep(waitMs);
       p.setFishing(castCol, castRow, 1); await sleep(FISH_STRIKE_MS); // strike
@@ -1967,7 +1967,7 @@ async function runFish(ctx) {
       const biteAt = await waitForBite(p, 20000, stop);
       if (!biteAt) { // gak ada gigitan / spot pindah — cancel & re-cast
         p.setAct(null);
-        await humanPause();
+        await ssleep(rnd(300, 800));
         continue;
       }
       // tunggu sampai ms habis lalu strike
@@ -2119,7 +2119,7 @@ async function runMine(ctx) {
       tgt = pickNodeFixed(p, ['rock'], dead);
     }
     if (!tgt && Date.now() - lastDiscovery > 20000) discover(); // area kosong — discovery ulang
-    if (!tgt) { if (process.env.KINTARA_MINE_DEBUG) onEvent(`[dbg] nodes=${[...(p.nodes||new Map()).values()].filter(n=>n.kind==='rock').length} region=${p.region} hp=${p.hp}`); await humanPause(); continue; }
+    if (!tgt) { if (process.env.KINTARA_MINE_DEBUG) onEvent(`[dbg] nodes=${[...(p.nodes||new Map()).values()].filter(n=>n.kind==='rock').length} region=${p.region} hp=${p.hp}`); await ssleep(rnd(600, 1200)); continue; }
     if (dead.size > 400) dead.clear();
     const [C, R] = tgt.key.split(',').map(Number);
     const dstx = C + tileOffMine, dstz = (R + 1) + tileOffMine;
